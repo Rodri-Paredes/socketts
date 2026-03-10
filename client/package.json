@@ -1,0 +1,9 @@
+{
+    "name": "storage-cluster-client",
+    "version": "1.0.0",
+    "description": "Nodo Regional - Cliente TCP para Storage Cluster",
+    "main": "client.js",
+    "scripts": {
+        "start": "node client.js"
+    }
+}
