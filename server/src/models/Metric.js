@@ -7,6 +7,12 @@ const metricSchema = new mongoose.Schema({
         unique: true,
         index: true,
     },
+    ip: {
+        type: String,
+    },
+    mac: {
+        type: String,
+    },
     diskName: {
         type: String,
         default: 'N/A',

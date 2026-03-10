@@ -18,6 +18,7 @@ import argparse
 import threading
 import random
 import logging
+import uuid
 from datetime import datetime
 
 try:
@@ -99,6 +100,25 @@ def fallback_metrics():
 def get_random_iops():
     return random.randint(100, 500)
 
+# ─── Obtener IP Local y Dirección MAC ──────────────────────────────────
+def get_network_info():
+    try:
+        # Obtener IP (conectando un socket dummy)
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        ip = "127.0.0.1"
+        
+    try:
+        # Obtener MAC formateada XX:XX:XX:XX:XX:XX
+        mac = ':'.join(['{:02x}'.format((uuid.getnode() >> ele) & 0xff) for ele in range(0,8*6,8)][::-1]).upper()
+    except Exception:
+        mac = "00:00:00:00:00:00"
+        
+    return ip, mac
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  HILO DE ESCUCHA — Comunicación Bidireccional
@@ -129,15 +149,19 @@ def listener_thread(sock, client_id, stop_event):
                         command_text = msg.get("message", "")
                         print(f"[CLIENT] 📩 Comando recibido: \"{command_text}\"")
 
-                        # Guardar en archivo.log
-                        logger.info(f"Comando del servidor: {command_text}")
-                        print(f"[LOG] Guardado en archivo.log")
+                        # MODIFICACIÓN 1: Detectar comando exacto de actualización y guardar en log
+                        if command_text == "Actualización de configuración":
+                            logger.info(f"Comando del servidor detectado: {command_text}")
+                            print(f"[LOG] Sincronización guardada en archivo.log")
+                        else:
+                            logger.info(f"Comando del servidor: {command_text}")
+                            print(f"[LOG] Guardado en archivo.log")
 
-                        # Enviar ACK de confirmación
+                        # Enviar ACK de confirmación como pide el PDF
                         ack = json.dumps({
                             "type": "ACK",
                             "clientId": client_id,
-                            "message": f'ACK: Comando "{command_text}" recibido y registrado'
+                            "message": f"{command_text}"
                         }) + "\n"
                         sock.sendall(ack.encode("utf-8"))
                         print(f"[CLIENT] ✅ ACK enviado al servidor")
@@ -178,9 +202,15 @@ def connect(args):
             # ── Envío periódico de métricas ────────────────────────────
             while not stop_event.is_set():
                 disk = get_disk_metrics()
+                ip, mac = get_network_info()
+                current_time = datetime.now().isoformat() # ISO Format para comparación
+
                 payload = json.dumps({
                     "type": "metrics",
                     "clientId": args.id,
+                    "fecha_hora": current_time,
+                    "ip": ip,
+                    "mac": mac,
                     "diskName": disk["diskName"],
                     "diskType": disk["diskType"],
                     "capacity": disk["capacity"],

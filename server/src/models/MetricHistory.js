@@ -6,6 +6,12 @@ const metricHistorySchema = new mongoose.Schema({
         required: true,
         index: true,
     },
+    ip: {
+        type: String,
+    },
+    mac: {
+        type: String,
+    },
     diskName: {
         type: String,
         default: 'N/A',
