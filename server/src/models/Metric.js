@@ -1,5 +1,32 @@
 const mongoose = require('mongoose');
 
+const storageDeviceSchema = new mongoose.Schema({
+    name: {
+        type: String,
+        required: true,
+    },
+    mountpoint: {
+        type: String,
+        required: true,
+    },
+    type: {
+        type: String,
+        default: 'HDD/SSD',
+    },
+    capacity: {
+        type: Number,
+        default: 0,
+    },
+    used: {
+        type: Number,
+        default: 0,
+    },
+    free: {
+        type: Number,
+        default: 0,
+    },
+}, { _id: false });
+
 const metricSchema = new mongoose.Schema({
     clientId: {
         type: String,
@@ -32,6 +59,14 @@ const metricSchema = new mongoose.Schema({
     free: {
         type: Number, // en GB
         default: 0,
+    },
+    deviceCount: {
+        type: Number,
+        default: 0,
+    },
+    storageDevices: {
+        type: [storageDeviceSchema],
+        default: [],
     },
     iops: {
         type: Number,

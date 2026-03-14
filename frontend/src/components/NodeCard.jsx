@@ -54,6 +54,10 @@ export default function NodeCard({ node, onClick }) {
                     </div>
                 </div>
                 <div className="metric">
+                    <div className="metric__label">Unidades</div>
+                    <div className="metric__value">{node.deviceCount || 0}</div>
+                </div>
+                <div className="metric">
                     <div className="metric__label">Capacidad</div>
                     <div className="metric__value">
                         {node.capacity.toFixed(1)}

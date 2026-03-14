@@ -35,6 +35,8 @@ router.get('/status', async (req, res) => {
             capacity: m.capacity,
             used: m.used,
             free: m.free,
+            deviceCount: m.deviceCount || 0,
+            storageDevices: m.storageDevices || [],
             iops: m.iops,
             status: m.status,
             connected: connectedIds.includes(m.clientId),
@@ -46,6 +48,7 @@ router.get('/status', async (req, res) => {
         const totalCapacity = metrics.reduce((sum, m) => sum + (m.capacity || 0), 0);
         const totalUsed = metrics.reduce((sum, m) => sum + (m.used || 0), 0);
         const totalFree = metrics.reduce((sum, m) => sum + (m.free || 0), 0);
+        const totalDevices = metrics.reduce((sum, m) => sum + (m.deviceCount || 0), 0);
         const utilization = totalCapacity > 0
             ? ((totalUsed / totalCapacity) * 100).toFixed(1)
             : 0;
@@ -58,6 +61,7 @@ router.get('/status', async (req, res) => {
                 totalCapacity,
                 totalUsed,
                 totalFree,
+                totalDevices,
                 utilization: parseFloat(utilization),
                 activeNodes,
                 totalNodes,

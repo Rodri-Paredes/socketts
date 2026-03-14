@@ -6,7 +6,7 @@ import React from 'react';
 export default function ClusterHeader({ cluster, lastUpdate }) {
     if (!cluster) return null;
 
-    const { totalCapacity, totalUsed, totalFree, utilization, activeNodes, totalNodes } = cluster;
+    const { totalCapacity, totalUsed, totalFree, totalDevices, utilization, activeNodes, totalNodes } = cluster;
 
     // Convertir GB a TB para display
     const capacityTB = (totalCapacity / 1024).toFixed(2);
@@ -84,6 +84,11 @@ export default function ClusterHeader({ cluster, lastUpdate }) {
                         {activeNodes}
                         <span className="stat-card__unit">/ {totalNodes}</span>
                     </div>
+                </div>
+
+                <div className="stat-card">
+                    <div className="stat-card__label">Unidades Detectadas</div>
+                    <div className="stat-card__value">{totalDevices}</div>
                 </div>
             </div>
         </header>

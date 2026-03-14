@@ -15,6 +15,37 @@ const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
+const WINDOWS_DRIVE_TYPES = {
+    2: 'USB',
+    3: 'HDD/SSD',
+};
+
+const UNIX_EXCLUDED_FILESYSTEMS = new Set([
+    'autofs',
+    'binfmt_misc',
+    'cgroup',
+    'cgroup2',
+    'configfs',
+    'debugfs',
+    'devpts',
+    'devtmpfs',
+    'fusectl',
+    'hugetlbfs',
+    'iso9660',
+    'mqueue',
+    'nsfs',
+    'overlay',
+    'proc',
+    'pstore',
+    'rpc_pipefs',
+    'securityfs',
+    'selinuxfs',
+    'squashfs',
+    'sysfs',
+    'tmpfs',
+    'tracefs',
+]);
+
 // ─── Parsear argumentos CLI ────────────────────────────────────────────
 function parseArgs() {
     const args = process.argv.slice(2);
@@ -37,78 +68,146 @@ function parseArgs() {
     return config;
 }
 
-// ─── Obtener métricas del primer disco del sistema ─────────────────────
+function buildStorageSignature(storageDevices) {
+    return storageDevices
+        .map((device) => `${device.mountpoint}:${device.capacity}:${device.free}`)
+        .sort()
+        .join('|');
+}
+
+function aggregateStorageDevices(storageDevices) {
+    if (!storageDevices.length) {
+        return {
+            diskName: os.platform() === 'win32' ? 'C:' : '/dev/sda1',
+            diskType: 'HDD/SSD',
+            capacity: 500,
+            used: 250,
+            free: 250,
+            deviceCount: 1,
+            storageDevices: [],
+            storageSignature: 'fallback',
+        };
+    }
+
+    const capacity = storageDevices.reduce((sum, device) => sum + device.capacity, 0);
+    const used = storageDevices.reduce((sum, device) => sum + device.used, 0);
+    const free = storageDevices.reduce((sum, device) => sum + device.free, 0);
+    const diskTypes = new Set(storageDevices.map((device) => device.type));
+
+    return {
+        diskName: storageDevices.map((device) => device.name).join(', '),
+        diskType: diskTypes.size === 1 ? storageDevices[0].type : 'Mixto',
+        capacity: Number(capacity.toFixed(2)),
+        used: Number(used.toFixed(2)),
+        free: Number(free.toFixed(2)),
+        deviceCount: storageDevices.length,
+        storageDevices,
+        storageSignature: buildStorageSignature(storageDevices),
+    };
+}
+
+function getWindowsStorageDevices() {
+    const output = execSync(
+        'powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,DriveType,Size,FreeSpace | ConvertTo-Json -Compress"',
+        { encoding: 'utf8', timeout: 5000 }
+    );
+
+    const rows = JSON.parse(output);
+    const devices = Array.isArray(rows) ? rows : [rows];
+
+    return devices
+        .filter((device) => WINDOWS_DRIVE_TYPES[device.DriveType] && Number(device.Size) > 0)
+        .map((device) => {
+            const sizeBytes = Number(device.Size);
+            const freeBytes = Number(device.FreeSpace || 0);
+            const usedBytes = Math.max(sizeBytes - freeBytes, 0);
+            const mountpoint = `${device.DeviceID}\\`;
+
+            return {
+                name: device.DeviceID,
+                mountpoint,
+                type: WINDOWS_DRIVE_TYPES[device.DriveType],
+                capacity: Number((sizeBytes / (1024 ** 3)).toFixed(2)),
+                used: Number((usedBytes / (1024 ** 3)).toFixed(2)),
+                free: Number((freeBytes / (1024 ** 3)).toFixed(2)),
+            };
+        })
+        .sort((left, right) => left.mountpoint.localeCompare(right.mountpoint));
+}
+
+function getUnixStorageDevices() {
+    const output = execSync('df -kP', {
+        encoding: 'utf8',
+        timeout: 5000,
+    });
+
+    const lines = output.trim().split('\n').slice(1);
+    const seenMountpoints = new Set();
+
+    return lines
+        .map((line) => line.trim().split(/\s+/))
+        .filter((parts) => parts.length >= 6)
+        .map((parts) => ({
+            source: parts[0],
+            sizeKb: Number(parts[1]),
+            usedKb: Number(parts[2]),
+            freeKb: Number(parts[3]),
+            mountpoint: parts[5],
+        }))
+        .filter((device) => !UNIX_EXCLUDED_FILESYSTEMS.has(device.source.toLowerCase()))
+        .filter((device) => !device.source.startsWith('/dev/loop'))
+        .filter((device) => device.sizeKb > 0)
+        .filter((device) => {
+            if (seenMountpoints.has(device.mountpoint)) {
+                return false;
+            }
+
+            seenMountpoints.add(device.mountpoint);
+            return true;
+        })
+        .map((device) => ({
+            name: device.source,
+            mountpoint: device.mountpoint,
+            type: 'HDD/SSD',
+            capacity: Number((device.sizeKb / (1024 ** 2)).toFixed(2)),
+            used: Number((device.usedKb / (1024 ** 2)).toFixed(2)),
+            free: Number((device.freeKb / (1024 ** 2)).toFixed(2)),
+        }))
+        .sort((left, right) => left.mountpoint.localeCompare(right.mountpoint));
+}
+
+function describeStorageChanges(previousDevices, currentDevices) {
+    const previousIndex = new Map(previousDevices.map((device) => [device.mountpoint, device]));
+    const currentIndex = new Map(currentDevices.map((device) => [device.mountpoint, device]));
+
+    for (const [mountpoint, device] of currentIndex.entries()) {
+        if (!previousIndex.has(mountpoint)) {
+            console.log(`[STORAGE] Nuevo dispositivo detectado: ${device.name}`);
+        }
+    }
+
+    for (const [mountpoint, device] of previousIndex.entries()) {
+        if (!currentIndex.has(mountpoint)) {
+            console.log(`[STORAGE] Dispositivo desconectado: ${device.name}`);
+        }
+    }
+}
+
+// ─── Obtener métricas agregadas del almacenamiento ─────────────────────
 function getDiskMetrics() {
     const platform = os.platform();
 
     try {
         if (platform === 'win32') {
-            // Windows: usar wmic
-            const output = execSync(
-                'wmic logicaldisk get Caption,DriveType,Size,FreeSpace /format:csv',
-                { encoding: 'utf8', timeout: 5000 }
-            );
-
-            const lines = output.trim().split('\n').filter((l) => l.trim());
-            // Primera línea es header, buscar el primer disco con datos
-            for (let i = 1; i < lines.length; i++) {
-                const parts = lines[i].trim().split(',');
-                // CSV: Node, Caption, DriveType, FreeSpace, Size
-                if (parts.length >= 5 && parts[4] && parseInt(parts[4]) > 0) {
-                    const sizeBytes = parseInt(parts[4]);
-                    const freeBytes = parseInt(parts[3]) || 0;
-                    const capacityGB = parseFloat((sizeBytes / (1024 ** 3)).toFixed(2));
-                    const freeGB = parseFloat((freeBytes / (1024 ** 3)).toFixed(2));
-                    const usedGB = parseFloat((capacityGB - freeGB).toFixed(2));
-
-                    // DriveType: 2=Removable, 3=Local, 4=Network, 5=CD
-                    const driveType = parseInt(parts[2]);
-                    const diskType = driveType === 2 ? 'USB' : 'HDD/SSD';
-
-                    return {
-                        diskName: parts[1] || 'C:',
-                        diskType,
-                        capacity: capacityGB,
-                        used: usedGB,
-                        free: freeGB,
-                    };
-                }
-            }
-        } else {
-            // Linux/Mac: usar df
-            const output = execSync('df -B1 --output=source,fstype,size,used,avail / 2>/dev/null || df -k /', {
-                encoding: 'utf8',
-                timeout: 5000,
-            });
-
-            const lines = output.trim().split('\n');
-            if (lines.length >= 2) {
-                const parts = lines[1].trim().split(/\s+/);
-                const sizeBytes = parseInt(parts[2]) || 0;
-                const usedBytes = parseInt(parts[3]) || 0;
-                const availBytes = parseInt(parts[4]) || 0;
-
-                return {
-                    diskName: parts[0] || '/dev/sda1',
-                    diskType: 'HDD/SSD',
-                    capacity: parseFloat((sizeBytes / (1024 ** 3)).toFixed(2)),
-                    used: parseFloat((usedBytes / (1024 ** 3)).toFixed(2)),
-                    free: parseFloat((availBytes / (1024 ** 3)).toFixed(2)),
-                };
-            }
+            return aggregateStorageDevices(getWindowsStorageDevices());
         }
+
+        return aggregateStorageDevices(getUnixStorageDevices());
     } catch (err) {
-        console.error('[DISK] Error obteniendo métricas del disco:', err.message);
+        console.error('[DISK] Error obteniendo métricas del almacenamiento:', err.message);
     }
 
-    // Fallback
-    return {
-        diskName: os.platform() === 'win32' ? 'C:' : '/dev/sda1',
-        diskType: 'HDD/SSD',
-        capacity: 500,
-        used: 250,
-        free: 250,
-    };
+    return aggregateStorageDevices([]);
 }
 
 // ─── Generar IOPS aleatorio (100-500) ──────────────────────────────────
@@ -132,6 +231,8 @@ function logMessage(message) {
 function connect(config) {
     let metricsInterval = null;
     let buffer = '';
+    let lastStorageSignature = null;
+    let lastStorageDevices = [];
 
     const client = new net.Socket();
 
@@ -147,6 +248,13 @@ function connect(config) {
 
     function sendMetrics() {
         const disk = getDiskMetrics();
+        if (lastStorageSignature && disk.storageSignature !== lastStorageSignature) {
+            describeStorageChanges(lastStorageDevices, disk.storageDevices || []);
+        }
+
+        lastStorageSignature = disk.storageSignature;
+        lastStorageDevices = disk.storageDevices || [];
+
         const payload = {
             type: 'metrics',
             clientId: config.id,
@@ -155,12 +263,14 @@ function connect(config) {
             capacity: disk.capacity,
             used: disk.used,
             free: disk.free,
+            deviceCount: disk.deviceCount,
+            storageDevices: disk.storageDevices,
             iops: getRandomIOPS(),
         };
 
         const message = JSON.stringify(payload) + '\n';
         client.write(message);
-        console.log(`[CLIENT] 📤 Métricas enviadas — Disco: ${disk.diskName}, Capacidad: ${disk.capacity} GB, Usado: ${disk.used} GB, IOPS: ${payload.iops}`);
+        console.log(`[CLIENT] 📤 Métricas enviadas — Disco: ${disk.diskName}, Unidades: ${disk.deviceCount}, Capacidad: ${disk.capacity} GB, Usado: ${disk.used} GB, IOPS: ${payload.iops}`);
     }
 
     // ── Recibir mensajes del servidor (comunicación bidireccional) ──────

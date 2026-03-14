@@ -124,11 +124,45 @@ export default function RegionalDetail() {
                         <div className="detail-metrics__value">{current.iops} <span>ops/s</span></div>
                     </div>
                     <div className="detail-metrics__card">
+                        <div className="detail-metrics__label">Unidades Detectadas</div>
+                        <div className="detail-metrics__value">{current.deviceCount || 0}</div>
+                    </div>
+                    <div className="detail-metrics__card">
                         <div className="detail-metrics__label">Utilización</div>
                         <div className="detail-metrics__value">
                             {current.capacity > 0 ? ((current.used / current.capacity) * 100).toFixed(1) : 0}
                             <span>%</span>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {current?.storageDevices?.length > 0 && (
+                <div className="detail-history">
+                    <h2 className="detail-section-title">💽 Unidades Montadas</h2>
+                    <div className="detail-table-scroll">
+                        <table className="detail-table">
+                            <thead>
+                                <tr>
+                                    <th>Unidad</th>
+                                    <th>Tipo</th>
+                                    <th>Capacidad</th>
+                                    <th>Usado</th>
+                                    <th>Libre</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {current.storageDevices.map((device) => (
+                                    <tr key={device.mountpoint}>
+                                        <td>{device.name}</td>
+                                        <td>{device.type}</td>
+                                        <td>{device.capacity?.toFixed(1)} GB</td>
+                                        <td>{device.used?.toFixed(1)} GB</td>
+                                        <td>{device.free?.toFixed(1)} GB</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             )}
