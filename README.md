@@ -1,94 +1,202 @@
-# 🚀 CNS Storage Cluster — Guía de Conexión LAN
+# CNS Storage Cluster
 
-¡Hola equipo! Mañana es nuestra defensa y este documento es su guía definitiva para conectar sus laptops al Servidor Central (mi máquina).
-Nuestro sistema distribuido (Storage Cluster) utiliza Sockets TCP puros bidireccionales, así que la red debe estar bien configurada. 
+Sistema distribuido de monitoreo de almacenamiento con:
 
-¡Vamos a romperla en la presentación! 💪
+1. Servidor central TCP + API REST.
+2. Dashboard web en tiempo real.
+3. Clientes regionales que reportan métricas de disco.
 
----
+## 1. Arquitectura
 
-## 📌 1. Requisitos Previos
+1. `server`: recibe métricas por socket TCP, guarda estado/historial y expone API.
+2. `frontend`: dashboard React + Vite para visualizar nodos y capacidad consolidada.
+3. `client`: nodo regional en Python o Node.js.
 
-Antes de empezar, necesitamos tener Python instalado en nuestras computadoras y las dependencias necesarias para que el cliente pueda leer las particiones físicas de sus discos reales.
+Puertos por defecto:
 
-Abre tu terminal (PowerShell o CMD) en la carpeta `client` y ejecuta:
-```bash
-# Instalamos la librería que mapea el disco duro
-pip install psutil
+1. `5000` TCP para clientes.
+2. `3001` HTTP para API backend.
+3. `5173` HTTP para dashboard en desarrollo.
+
+## 2. Requisitos
+
+En laptop servidor:
+
+1. Node.js 18+.
+2. MongoDB local o remota.
+
+En laptops cliente:
+
+1. Python 3.10+.
+2. `psutil` instalado.
+
+## 3. Instalacion inicial
+
+### 3.1 Servidor (backend)
+
+```powershell
+cd server
+npm install
 ```
-*(Nota: El script ya usa la librería nativa `socket` y `json` así que no requieren instalación adicional).*
 
----
+Opcional: crear archivo `.env` en `server`.
 
-## 🌐 2. Configuración de Red (Paso Crítico)
+```env
+MONGO_URI=mongodb://127.0.0.1:27017/storage_cluster
+TCP_PORT=5000
+TCP_HOST=0.0.0.0
+HTTP_PORT=3001
+FAULT_TIMEOUT=30000
+```
 
-Para que podamos comunicarnos por la red LAN de la universidad, los clientes no pueden usar `localhost`. Deben apuntar a mi IP real (la IP del Servidor Central).
+### 3.2 Frontend
 
-### A. Para el Servidor (Mi Computadora)
-Yo (el servidor) sacaré mi IPv4 actual ejecutando este comando en PowerShell:
-```bash
+```powershell
+cd frontend
+npm install
+```
+
+### 3.3 Cliente Python
+
+```powershell
+cd client
+py -m pip install -r requirements.txt
+```
+
+## 4. Ejecucion local (misma laptop)
+
+Abrir 3 terminales separadas.
+
+Terminal 1, backend:
+
+```powershell
+cd server
+npm start
+```
+
+Terminal 2, frontend:
+
+```powershell
+cd frontend
+npx vite --host 0.0.0.0
+```
+
+Terminal 3, cliente de prueba:
+
+```powershell
+cd client
+py client.py --id regional-1 --host 127.0.0.1 --port 5000 --interval 5
+```
+
+## 5. Conexion de otras laptops cliente
+
+### 5.1 Obtener IP del servidor
+
+En la laptop servidor:
+
+```powershell
 ipconfig
 ```
-Buscaré el valor que dice **"Dirección IPv4"** (ejemplo: `192.168.1.100`) y se los pasaré por el grupo de WhatsApp o al momento de la defensa.
 
-### B. Para los Clientes (Sus Computadoras)
-A diferencia de proyectos comunes, **no necesitan editar el código de `client.py`**. El código está diseñado para recibir la IP de forma dinámica en la consola. Solo necesitan usar la bandera `--host [MI_IP]` (ver sección 3).
+Usar la direccion IPv4 de la red local, por ejemplo `192.168.1.4`.
 
-> **⚠️ IMPORTANTE: FIREWALL DE WINDOWS**
-> Para que sus computadoras y la mía se puedan hablar, mi Windows defender podría bloquear las peticiones de entrada. Yo me aseguraré de correr este comando como **Administrador** para abrir el flujo de datos:
-> ```bash
-> netsh advfirewall firewall add rule name="StorageCluster" dir=in action=allow protocol=TCP localport=5000,3001
-> ```
-> *Ustedes (clientes) no necesitan abrir puertos, Python se encarga de la salida.*
+### 5.2 Abrir firewall en la laptop servidor (PowerShell como administrador)
 
----
-
-## ▶️ 3. Ejecución como Nuevo Nodo
-
-Para conectarse, abran su terminal en la carpeta `client` y ejecuten el script. Deben asignarse una regional única (del `regional-1` al `regional-9`).
-
-**Comando a ejecutar:**
-```bash
-python client.py --id regional-3 --host IP_DEL_SERVIDOR
+```powershell
+netsh advfirewall firewall add rule name="StorageCluster TCP 5000" dir=in action=allow protocol=TCP localport=5000
+netsh advfirewall firewall add rule name="StorageCluster API 3001" dir=in action=allow protocol=TCP localport=3001
+netsh advfirewall firewall add rule name="StorageCluster Frontend 5173" dir=in action=allow protocol=TCP localport=5173
 ```
 
-Por ejemplo, si te toca Santa Cruz y mi IP es `192.168.1.100`:
-```bash
-python client.py --id regional-3 --host 192.168.1.100
+### 5.3 Ejecutar cliente en otra laptop
+
+Copiar carpeta `client` a la otra laptop e instalar dependencias.
+
+```powershell
+cd client
+py -m pip install -r requirements.txt
+py client.py --id regional-2 --host 192.168.1.4 --port 5000 --interval 5
 ```
 
-* El servidor central los detectará, y el Dashboard React en mi computadora registrará su "Adición Automática" poniéndoles el estado en verde **"Activo"**.
-* **¡Atención!** No cierren la terminal. Si lo hacen, el servidor detectará la falla tras 30 segundos y su nodo pasará a rojo **"No Reporta"** en mi pantalla.
+Puedes levantar varias terminales con IDs distintos para simular multiples nodos:
 
----
+1. `regional-1` Oruro
+2. `regional-2` La Paz
+3. `regional-3` Santa Cruz
+4. `regional-4` Beni
+5. `regional-5` Tarija
+6. `regional-6` Pando
+7. `regional-7` Cochabamba
+8. `regional-8` Chuquisaca
+9. `regional-9` Potosi
 
-## 📡 4. Prueba de Bidireccionalidad
+## 6. Verificacion de funcionamiento
 
-Nuestra arquitectura no solo recibe datos, ¡sino que el servidor central también puede mandarnos órdenes remotas por el mismo Socket TCP!
+Dashboard:
 
-1. Mantén tu terminal de `client.py` abierta.
-2. Desde mi Dashboard, enviaré el comando `"Reinicie servicio"` directamente a la regional de alguno de ustedes.
-3. Si lo recibes exitosamente, verás un mensaje verde en tu terminal avisando del comando.
-4. **Verificación final:** Ve a tu carpeta `client/` y abre el archivo recién creado llamado `archivo.log`.
-5. Deberías ver esto dentro del archivo:
-   ```text
-   [YYYY-MM-DDTHH:MM:SS] Comando del servidor: Reinicie servicio
-   ```
-   *(Tu script ya le habrá mandado automáticamente un 'ACK' al servidor confirmando la recepción).*
+1. Local: `http://localhost:5173`
+2. Desde otra laptop: `http://IP_DEL_SERVIDOR:5173`
 
----
+API:
 
-## 🛠️ 5. Solución de Problemas
+1. Estado cluster: `http://IP_DEL_SERVIDOR:3001/api/status`
+2. Historial nodo: `http://IP_DEL_SERVIDOR:3001/api/history/regional-2?hours=1`
 
-Si al intentar conectarse ven este mensaje en la terminal:
-> `[CLIENT] ❌ Error de conexión: [WinError 10061] No se puede establecer una conexión ya que el equipo de destino denegó expresamente dicha conexión (Connection Refused)`
+Validaciones esperadas:
 
-**¿Qué hacemos?**
-1. **Verifiquen la IP:** Asegúrense de que están usando mi IPv4 real y no `localhost` ni `127.0.0.1`.
-2. **Ping de prueba:** Hagan un `ping [MI_IP]` en su terminal. Si dicen "Tiempo de espera agotado", significa que no estamos en la misma red Wi-Fi/LAN de la universidad.
-3. **Firewall:** Recuérdenme desactivar mi Firewall temporalmente o revisar la regla TCP 5000 de Windows Defender.
-4. **Servidor Abajo:** Pregúntenme si ya levanté la consola de Node.js (`npm start`), tal vez aún no la he ejecutado.
+1. El nodo aparece como `Activo` al conectarse.
+2. Si cierras cliente, pasa a `No Reporta` despues del timeout.
+3. Al conectar o desconectar USB/disco externo en una laptop cliente, la capacidad total del nodo y del cluster se actualiza sin reiniciar.
 
----
+## 7. Prueba rapida de almacenamiento dinamico
 
-¡Mucho éxito a todos! La arquitectura está sólida y el Dashboard mostrará en tiempo real el poder distributivo de nuestro cluster. 🌐🔥
+1. Inicia backend, frontend y al menos un cliente.
+2. Abre dashboard.
+3. Conecta un pendrive o disco externo en la laptop donde corre el cliente.
+4. Espera el siguiente envio de metricas.
+5. Verifica incremento de `Unidades Detectadas` y `Capacidad Total`.
+6. Desconecta el dispositivo y valida que disminuya nuevamente.
+
+## 8. Solucion de problemas
+
+Error `WinError 10061` en cliente:
+
+1. Verifica que backend este corriendo.
+2. Verifica IP y puerto `5000`.
+3. Revisa reglas de firewall.
+4. Confirma que ambas laptops estan en la misma red.
+
+Dashboard no carga:
+
+1. Asegura que frontend este levantado con `npx vite --host 0.0.0.0`.
+2. Prueba `http://localhost:5173` en servidor.
+3. Prueba `http://IP_DEL_SERVIDOR:5173` en clientes.
+
+No llegan metricas al dashboard:
+
+1. Revisa logs del backend.
+2. Confirma conectividad de MongoDB.
+3. Verifica que cada cliente use `--id` unico.
+
+## 9. Comandos utiles
+
+Backend en modo desarrollo:
+
+```powershell
+cd server
+npm run dev
+```
+
+Frontend en modo desarrollo:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Cliente con host remoto:
+
+```powershell
+cd client
+py client.py --id regional-3 --host IP_DEL_SERVIDOR --port 5000 --interval 5
+```
